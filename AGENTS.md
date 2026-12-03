@@ -20,13 +20,13 @@ shell/build-common.sh               公共参数校验、错误处理、下载�
 shell/*custom-packages.sh            各目标插件清单
 shell/*prepare-packages.sh           解包第三方 .run 并收集 apk/ipk
 shell/build-online-upgrade.sh        使用 ImageBuilder 的 apk-tools 打包在线更新插件
-shell/build-home.sh                  使用 ImageBuilder 自带工具打包主页 apk/ipk
+shell/build-maofan.sh               下载并转换 MaoFan 主题三件套为目标包格式
 shell/firmware-update.py             生成构建标识、更新清单与 SHA256
 shell/prepare-n1-files.sh            暂存 N1 覆盖层并设置晶晨宝盒更新仓库
 shell/prepare-n1-release.py          校验 N1 发布镜像名称、内核分支和压缩数据
 packages/luci-app-online-upgrade/    x86 在线更新插件源码
-packages/luci-app-home/              两目标共用的主页插件源码
 files/                              两目标共享的固件文件覆盖层
+files/etc/uci-defaults/98-maofan.sh   首次启动将 MaoFan 设为默认主题
 files/etc/uci-defaults/99-custom.sh   首次启动网络与服务默认值
 files/etc/banner                    共享的静态终端欢迎信息
 README.md                           面向使用者的构建与旁路由说明
@@ -134,43 +134,24 @@ extra-packages 根目录、一级子目录的散包。解包和复制失败必�
 发布要求前序步骤成功且目标固件存在、非空。N1 额外检查 `PACKAGED_STATUS=success`
 和文件整理步骤的 ready 输出。上传保持 `fail_on_unmatched_files: true`，防止无附件发布。
 
-## 设备主页
+## MaoFan 主题
 
-主页源码位于 `packages/luci-app-home/root/`，同时支持 x86 和 N1；菜单为 `admin/home`，顺序为 1。
-两目标将仓库 `packages/` 只读挂载为容器 `package-sources/`；第三方包整理后执行 `shell/build-home.sh`，
-x86 使用自带 `apk mkpkg`，N1 使用自带 `scripts/ipkg-build` 打包，再通过 `PACKAGES` 安装 `luci-app-home`。
-主页文件不再进入共享 `files/` 覆盖层，不另引入 SDK；依赖为 luci-base、rpcd-mod-file、rpcd-mod-luci。
-通过 LuCI 的系统、接口、网卡、挂载点与服务查询接口读取状态，不安装额外后端。
+两个目标都集成 `luci-theme-maofan`、`luci-app-maofan`、`maofan-data` 三个包，
+`admin/dashboard` 菜单（标题为"主页"）由 `luci-app-maofan` 提供。
+`shell/build-maofan.sh` 从上游 Release 下载 ipk 与 `maofan-stun-<arch>`，逐项校验 SHA256 后重建包。
 
-- ACL 文件 `packages/luci-app-home/root/usr/share/rpcd/acl.d/luci-app-home.json` 仅提供读取权限，不加入 exec 或写操作。
-- CPU 和 LAN 收发速率取相邻采样差值；首次采样、计数回退或读取失败时显示未知，不伪造零值。
-- 模式依据当前 LAN、DHCP 和 WAN 配置判定，不将固件默认值或网卡数量当成当前模式。
-- 网关就绪仅表示存在 IPv4 默认路由，LAN 流量包含本地通信，不能表示互联网连通或测速结果。
-- 常用应用从当前会话可访问的菜单中查找，不硬塞未安装的 Docker、Clashoo 或晶晨宝盒入口。
-  procd 无状态信息时仅显示已安装，不能误报运行中；N1 缺少 x86 构建信息时正常降级。
-- 所有样式限制在 `.owh-home` 下，兼容浅色、深色和窄屏，不引入在线字体或 CDN 依赖。
-- IP 与分流检测仅提供 Sukka 在线工具的外部链接，使用新标签及 `noopener noreferrer`，
-  不嵌入 iframe、不引入远程脚本、不在主页自动请求外部检测接口，不增加设备 ACL 或后台进程。
-- LuCI 共享模块须返回 `baseclass.extend(...)` 构造器，不能直接返回普通对象；预览和测试须检查加载契约。
-- 主页、网络向导和固件更新页撑满 LuCI 内容区，不设置固定最大宽度或居中窄栏；断点兼顾侧栏占用。
-- 面板、标签、提示、按钮、输入框使用 LuCI 原生类，由当前主题决定配色、字体及控件外观。
-  自定义 CSS 仅维护布局、必要间距与图表，不设独立浅色/深色配色，不增加英文装饰标题。
-  更新插件样式独立维护于 `resources/online-upgrade/style.css`，不依赖主页包。
-- 主页、网络向导及更新页使用 LuCI 原生 `h2` 标题，放在自定义内容容器之外，由主题渲染。
-  不覆盖页面标题的背景、字号、阴影或行高，不使用自定义 header，也不添加 Argon 专用顶部偏移。
-  设备身份、状态及操作按钮放在标题下的内容区。预览须包含实际主题 CSS、系统顶栏与 maincontent 结构。
-
-首次网络向导位于 `view/home-setup.js`，配置规划与校验位于 `home/setup.js`，样式作用域为 `.owh-setup`。
-`/etc/config/home` 的 completed 标记控制首次入口；暂时跳过仅存当前浏览器会话，系统菜单保留向导入口。
-
-- 向导使用独立 `luci-app-home-setup` ACL，仅写 network、dhcp、firewall、home，不给主页增加写权限。
-- 先在内存中校验并生成配置方案，最终确认后检查会话待应用配置，再 `uci.save()` 和 `ui.changes.apply(true)`。
-  禁止直接 commit 或重启网络绕过 LuCI 的连接确认、超时回滚；完成标记随同网络配置提交或回滚。
-- 旁路由关闭 WAN、LAN 地址分配/IPv6 通告与 authoritative，保留 DNS；主路由须选择独立接口，
-  支持 DHCP/PPPoE/静态上网，配置 LAN DHCP、WAN6、NAT/转发与 WAN 入站拒绝。
-- 校验端口冲突、LAN/WAN 网段重叠、可用地址和网关，DHCP 池须避开本机并适配小网段。
-  不拆解已有 VLAN 过滤网桥，不抢占其他网络或网桥的端口；复杂场景交给高级网络设置。
-- 保留非向导维护的配置，不读写代理或 Docker 设置，确认摘要及日志不得包含宽带密码。
+- 版本固定在脚本顶部的 `maofan_version` 与 `maofan_tag`，升级时两者同步更新。
+- x86 用自带 `apk mkpkg` 转成 apk；N1 解包后用 `scripts/ipkg-build` 复用原 `CONTROL` 重打 ipk。
+- 依赖映射为 `luci-base`、`ucode`、`ucode-mod-fs`、`ucode-mod-ubus`、`ucode-mod-uci`、`rpcd`，
+  已核对 25.12.2 的 x86_64 与 24.10.6 的 aarch64_generic 索引。
+- STUN 二进制按目标架构写入 `maofan-data` 的 `/usr/libexec/maofan-stun`；
+  不要在共享 `files/` 覆盖层放架构相关二进制。
+- 打包必须位于第三方包整理之后，因为 `prepare-packages` 会清空容器内的 `packages/` 目录。
+- 镜像构建阶段包的 `postinst` 会因 `IPKG_INSTROOT` 被跳过，默认主题与采集器开机链接
+  统一由 `files/etc/uci-defaults/98-maofan.sh` 处理。
+- 首次启动仅在当前主题仍为空或 Argon 时切换，并写入 `/etc/maofan-theme-initialized`，
+  之后不再覆盖用户在 LuCI 中的选择；不要删除该标记，否则升级后会强制改主题。
+- 上游只提供 ipk，不把其源码复制进本仓库，也不在构建中执行上游 `install.sh`。
 
 ## x86 在线更新
 
@@ -202,6 +183,9 @@ x86 使用自带 `apk mkpkg`，N1 使用自带 `scripts/ipkg-build` 打包，再
   加速服务须支持 API 和 Release 文件，不静默为 API 另选服务。
   前缀后拼接完整原始 URL，禁止账号、查询参数和片段，不静默切换服务；不得改写清单内的原始 GitHub URL。
 - 更新信任来源是配置的 GitHub 仓库、所选镜像及 HTTPS；镜像可能同时提供清单和固件，SHA256 校验不等于独立固件签名。
+- 更新页撑满 LuCI 内容区，不设置固定最大宽度或居中窄栏；使用 LuCI 原生 `h2` 标题、面板和控件类，
+  由当前主题决定配色与字体，不覆盖页面标题样式，不使用自定义 header。
+  自定义 CSS 仅维护布局、必要间距与图表，不增加独立浅色/深色配色或英文装饰标题。
 
 ## N1 发布与晶晨宝盒
 
@@ -245,13 +229,11 @@ x86 使用自带 `apk mkpkg`，N1 使用自带 `scripts/ipkg-build` 打包，再
 
 - `python -X utf8 -m unittest discover -s tests -v` 检查清单生成和后端失败处理。
 - `node tests/test_online_upgrade_ui.js` 检查页面权限、下载/确认分离及分区变更提示。
-- `node tests/test_home_ui.js` 检查主页模式、菜单过滤、计数差值、失败降级与只读权限。
-- `node tests/test_home_setup.js` 检查网络方案、模式切换、DHCP 地址池、参数冲突与安全应用流程。
-- `python -X utf8 -m unittest discover -s tests -p test_home_packaging.py -v` 检查主页打包；N1 实包用例需要本地准备官方 ipkg-build。
 - `python -X utf8 -m unittest discover -s tests -p test_n1_release.py -v` 检查 N1 镜像发布和默认仓库配置。
 - `git diff --check` 检查空白错误，并审阅实际 diff。
 - shell 改动运行 `bash -n`；以 `/bin/sh` 执行的脚本另运行 `sh -n`。
 - workflow 改动检查 YAML、内嵌 shell 语法、参数传递和成功/失败条件。
+- 主题打包改动检查 SHA256 校验失败、解包失败、目标包缺失或为空时的中止路径。
 - 公共构建逻辑覆盖两个目标；必要时模拟下载失败、空文件、解包/复制失败及 make 失败。
 - 网络改动检查单网口和多网口分支；本地模拟不能描述为实机验证。
 - Windows 可使用 Git for Windows 自带 Bash。执行检查使用与 CI 一致的 LF 副本，

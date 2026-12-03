@@ -1,7 +1,7 @@
 # luci-app-online-upgrade — 本仓库 x86 适配版
 
-界面使用中性色、细边框面板和绿色状态，与主页及网络向导保持一致。
-样式在自身 `root/www/luci-static/resources/online-upgrade/style.css` 中维护，不依赖主页插件。
+页面使用细边框面板，颜色和控件沿用当前 LuCI 主题，不单独定义浅色或深色配色。
+样式在自身 `root/www/luci-static/resources/online-upgrade/style.css` 中维护，不依赖其他插件。
 
 ## 构建
 
