@@ -11,7 +11,8 @@ MANIFEST="$STATE/manifest.json"
 
 field() { jsonfilter -i "$1" -e "@.$2"; }
 die() { echo "$*" >&2; exit 1; }
-integer() { case "$1" in ''|*[!0-9]*) return 1;; esac; [ "${#1}" -le 12 ] && [ "$1" -gt 0 ]; }
+# 上限按字节覆盖大容量磁盘；12 位会把 1 TB 以上的启动盘误判为无效。
+integer() { case "$1" in ''|*[!0-9]*) return 1;; esac; [ "${#1}" -le 15 ] && [ "$1" -gt 0 ]; }
 safe_name() { printf '%s\n' "$1" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._+-]*$'; }
 https_prefix() {
     case "$1" in *[[:space:]]*) return 1;; esac
@@ -96,7 +97,7 @@ download() {
     case "$result" in
         0) ;;
         6) die '路由器 DNS 解析失败，请检查本机及上游 DNS；更换下载镜像不能修复本机 DNS。' ;;
-        22) die '服务器拒绝请求，请查看上方 HTTP 错误码；GitHub 加速服务需同时支持 API 和 Release 下载。' ;;
+        22) die '服务器拒绝请求（HTTP 状态码见上方日志）；GitHub API 可能限流，或加速服务未同时支持 API 和 Release 下载。' ;;
         28) die '连接或下载超时，请检查路由器网络，或更换 GitHub 加速地址。' ;;
         *) die "下载失败（curl 错误码 $result），请查看上方日志。" ;;
     esac
@@ -265,7 +266,7 @@ verify_image() {
 }
 
 check_update() {
-    rm -f "$MANIFEST" "$STATE/ready" "$IMAGE" "$STATE/validation.json" "$STATE/releases.json"
+    rm -f "$MANIFEST" "$STATE/ready" "$IMAGE" "$STATE/validation.json" "$STATE/releases.json" "$STATE/tags"
     state checking '正在获取 GitHub 固件列表…'
     download "https://api.github.com/repos/$REPO/releases?per_page=100" "$STATE/releases.part" 60 4194304
     # 确认返回的是 Release 数组；空列表允许展示为空，不误报为最新版本。
@@ -385,6 +386,7 @@ worker_exit() {
         if [ -z "$message" ] || [ "${#message}" -gt 512 ]; then message='操作失败，请查看下方日志。'; fi
         state error "$message" || true
     fi
+    rm -rf "$STATE/segments"
     rm -f "$STATE/firmware.part" "$STATE/manifest.part" "$STATE/releases.part"
     rm -f "$LOCK/pid"
     rmdir "$LOCK" || true

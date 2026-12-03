@@ -39,70 +39,110 @@ return view.extend({
 
 	refresh: function() {
 		var self = this;
-		return Promise.all([execute(['status']), execute(['log']), execute(['releases'])]).then(function(results) {
-			var status = JSON.parse(results[0]);
+		return execute(['status']).then(function(raw) {
+			var status;
+			try {
+				status = JSON.parse(raw);
+			} catch (error) {
+				throw new Error('任务状态格式错误。');
+			}
 			self.status = status;
-			var releases = JSON.parse(results[2]);
-			if (!Array.isArray(releases)) throw new Error('固件列表格式错误。');
-			var catalog = releases.filter(function(release) {
-				return !release.draft && !release.prerelease && Array.isArray(release.assets) && release.assets.some(function(asset) {
-					return /^immortalwrt-[A-Za-z0-9._+-]+-x86-64-generic-squashfs-combined-efi\.img\.gz$/.test(asset.name);
-				});
-			}).sort(function(a, b) { return Date.parse(b.published_at || 0) - Date.parse(a.published_at || 0); });
-			var usable = catalog.filter(function(release) {
-				return /^[A-Za-z0-9][A-Za-z0-9._+-]*$/.test(release.tag_name) && release.assets.some(function(asset) { return asset.name === 'x86-64-update.json'; });
-			});
-			var signature = JSON.stringify(catalog);
-			if (signature !== self.catalogSignature) {
-				self.catalogSignature = signature;
-				self.selector.replaceChildren();
-				catalog.forEach(function(release, index) {
-					var valid = usable.indexOf(release) >= 0;
-					self.selector.appendChild(E('option', { value: release.tag_name, disabled: valid ? null : true },
-						(release.name || release.tag_name) + (index === 0 ? '（最新）' : '') + (valid ? '' : '（缺少更新清单）')));
-				});
-				self.selector.value = status.release_tag || (usable[0] && usable[0].tag_name) || '';
-			}
-			if (status.release_tag && busyPhases.indexOf(status.phase) < 0) self.selector.value = status.release_tag;
-			self.message.textContent = status.message;
-			self.message.className = 'ou-status alert-message' + (status.phase === 'error' ? ' error' : status.phase === 'ready' ? ' success' : '');
-			self.filename.textContent = status.filename || '—';
-			var selectedRelease = catalog.find(function(release) { return release.tag_name === status.release_tag; });
-			var published = selectedRelease && new Date(selectedRelease.published_at);
-			self.published.textContent = published && !isNaN(published.getTime()) ? published.toLocaleString() : '—';
-			// Release 内容是不可信文本，不作为 HTML 注入，也不加载远程渲染脚本。
-			self.notes.textContent = selectedRelease && typeof selectedRelease.body === 'string' && selectedRelease.body.trim() ?
-				selectedRelease.body : '此版本暂无更新说明。';
-			self.release.replaceChildren();
-			if (/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/releases\/tag\/[A-Za-z0-9._+-]+$/.test(status.release_url || ''))
-				self.release.appendChild(E('a', { href: status.release_url, target: '_blank', rel: 'noopener noreferrer' }, '在 GitHub Releases 查看 ↗'));
-			self.log.textContent = results[1] || '暂无日志。';
 			var busy = busyPhases.indexOf(status.phase) >= 0;
-			self.checkButton.disabled = busy || !self.writable;
-			self.saveButton.disabled = busy || !self.writable;
-			self.mirror.disabled = busy || !self.writable;
-			self.customMirror.disabled = busy || !self.writable;
-			self.repository.disabled = busy || !self.writable;
-			self.selector.disabled = busy || !self.writable || !usable.length;
-			self.downloadButton.disabled = !self.writable || status.phase !== 'available';
-			self.upgradeButton.disabled = !self.writable || status.phase !== 'ready';
-			if (status.phase === 'error') self.upgradeRequested = false;
-			if (status.phase === 'flashing' && self.upgradeRequested) self.waitForReboot();
-			if (status.phase === 'listed' && !self.autoSelecting) {
-				if (!usable.length) { self.message.textContent = '最近 100 条发布中没有可在线更新的 x86 固件。旧固件缺少清单时仅供查看。'; return; }
-				self.autoSelecting = true;
-				self.selector.value = usable[0].tag_name;
-				return execute(['select', usable[0].tag_name]).then(function() { return self.refresh(); })
-					.finally(function() { self.autoSelecting = false; });
-			}
-			if (status.phase === 'idle' && !self.autoChecked) {
-				self.autoChecked = true;
-				return self.start('check');
-			}
+			// 日志只在任务运行中或阶段变化时读取，其余轮询复用上次内容。
+			var needLog = busy || self.logPhase !== status.phase;
+			// 发布列表只在刷新列表后读取一次，避免每 3 秒通过 rpcd 传输上百 KB。
+			var needCatalog = (status.phase === 'listed' && self.catalogPhase !== 'listed') ||
+				(!self.catalog && status.phase !== 'idle' && status.phase !== 'checking');
+			return Promise.all([
+				needLog ? execute(['log']) : null,
+				needCatalog ? execute(['releases']) : null
+			]).then(function(extra) {
+				// 离开 listed 后清除标记，下一次刷新列表时会重新读取。
+				if (status.phase !== 'listed') self.catalogPhase = null;
+				if (needLog) {
+					self.logPhase = status.phase;
+					self.updateLog(extra[0]);
+				}
+				if (needCatalog) {
+					self.catalogPhase = status.phase;
+					self.updateCatalog(extra[1], status);
+				}
+				self.updateStatus(status);
+				if (status.phase === 'listed' && !self.autoSelecting) {
+					if (!self.usable.length) { self.message.textContent = '最近 100 条发布中没有可在线更新的 x86 固件。旧固件缺少清单时仅供查看。'; return; }
+					self.autoSelecting = true;
+					self.selector.value = self.usable[0].tag_name;
+					return execute(['select', self.usable[0].tag_name]).then(function() { return self.refresh(); })
+						.finally(function() { self.autoSelecting = false; });
+				}
+				if (status.phase === 'idle' && !self.autoChecked) {
+					self.autoChecked = true;
+					return self.start('check');
+				}
+			});
 		}).catch(function(error) {
 			if (self.upgradeRequested) self.waitForReboot();
 			else self.message.textContent = '读取状态失败：' + error.message;
 		});
+	},
+
+	updateLog: function(text) {
+		var content = text || '暂无日志。';
+		if (this.log.textContent === content) return;
+		var atBottom = this.log.scrollTop + this.log.clientHeight >= this.log.scrollHeight - 4;
+		this.log.textContent = content;
+		if (atBottom) this.log.scrollTop = this.log.scrollHeight;
+	},
+
+	updateCatalog: function(raw, status) {
+		var self = this, releases = JSON.parse(raw);
+		if (!Array.isArray(releases)) throw new Error('固件列表格式错误。');
+		var catalog = releases.filter(function(release) {
+			return !release.draft && !release.prerelease && Array.isArray(release.assets) && release.assets.some(function(asset) {
+				return /^immortalwrt-[A-Za-z0-9._+-]+-x86-64-generic-squashfs-combined-efi\.img\.gz$/.test(asset.name);
+			});
+		}).sort(function(a, b) { return Date.parse(b.published_at || 0) - Date.parse(a.published_at || 0); });
+		this.catalog = catalog;
+		this.usable = catalog.filter(function(release) {
+			return /^[A-Za-z0-9][A-Za-z0-9._+-]*$/.test(release.tag_name) && release.assets.some(function(asset) { return asset.name === 'x86-64-update.json'; });
+		});
+		var signature = JSON.stringify(catalog);
+		if (signature === this.catalogSignature) return;
+		this.catalogSignature = signature;
+		this.selector.replaceChildren();
+		catalog.forEach(function(release, index) {
+			var valid = self.usable.indexOf(release) >= 0;
+			self.selector.appendChild(E('option', { value: release.tag_name, disabled: valid ? null : true },
+				(release.name || release.tag_name) + (index === 0 ? '（最新）' : '') + (valid ? '' : '（缺少更新清单）')));
+		});
+		this.selector.value = status.release_tag || (this.usable[0] && this.usable[0].tag_name) || '';
+	},
+
+	updateStatus: function(status) {
+		var busy = busyPhases.indexOf(status.phase) >= 0;
+		this.message.textContent = status.message;
+		this.message.className = 'ou-status alert-message' + (status.phase === 'error' ? ' error' : status.phase === 'ready' ? ' success' : '');
+		this.filename.textContent = status.filename || '—';
+		var selectedRelease = this.catalog && this.catalog.find(function(release) { return release.tag_name === status.release_tag; });
+		var published = selectedRelease && new Date(selectedRelease.published_at);
+		this.published.textContent = published && !isNaN(published.getTime()) ? published.toLocaleString() : '—';
+		// Release 内容是不可信文本，不作为 HTML 注入，也不加载远程渲染脚本。
+		this.notes.textContent = selectedRelease && typeof selectedRelease.body === 'string' && selectedRelease.body.trim() ?
+			selectedRelease.body : '此版本暂无更新说明。';
+		this.release.replaceChildren();
+		if (/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/releases\/tag\/[A-Za-z0-9._+-]+$/.test(status.release_url || ''))
+			this.release.appendChild(E('a', { href: status.release_url, target: '_blank', rel: 'noopener noreferrer' }, '在 GitHub Releases 查看 ↗'));
+		if (status.release_tag && !busy) this.selector.value = status.release_tag;
+		this.checkButton.disabled = busy || !this.writable;
+		this.saveButton.disabled = busy || !this.writable;
+		this.mirror.disabled = busy || !this.writable;
+		this.customMirror.disabled = busy || !this.writable;
+		this.repository.disabled = busy || !this.writable;
+		this.selector.disabled = busy || !this.writable || !this.usable.length;
+		this.downloadButton.disabled = !this.writable || status.phase !== 'available';
+		this.upgradeButton.disabled = !this.writable || status.phase !== 'ready';
+		if (status.phase === 'error') this.upgradeRequested = false;
+		if (status.phase === 'flashing' && this.upgradeRequested) this.waitForReboot();
 	},
 
 	waitForReboot: function() {
@@ -115,6 +155,8 @@ return view.extend({
 		if (this.keepSettings)
 			ui.awaitReconnect(window.location.host);
 		else
+			// 不保留配置时新固件回到首次启动默认地址；修改 files/etc/uci-defaults/99-custom.sh
+			// 的 ROUTER_IP 或多网口地址后，需同步这里的候选地址。
 			ui.awaitReconnect(window.location.host, '192.168.123.2', '192.168.100.1');
 	},
 
@@ -169,6 +211,7 @@ return view.extend({
 		var self = this, build = data[0], writable = L.hasViewPermission();
 		this.writable = writable;
 		this.currentVersion = build.version;
+		this.usable = [];
 		this.selector = E('select', { 'class': 'cbi-input-select', disabled: true, 'aria-label': '选择固件', change: function(event) {
 			return self.start('select', event.target.value);
 		}});
