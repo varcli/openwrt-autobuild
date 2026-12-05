@@ -14,9 +14,6 @@ echo "Building for ROOTFS_PARTSIZE: $ROOTFS_PARTSIZE"
 echo "$(date '+%Y-%m-%d %H:%M:%S') - 开始构建arm64的rootfs.tar.gz"
 # 定义所需安装的包列表 下列插件你都可以自行删减
 PACKAGES=""
-PACKAGES="$PACKAGES luci-theme-maofan"
-PACKAGES="$PACKAGES luci-app-maofan"
-PACKAGES="$PACKAGES maofan-data"
 PACKAGES="$PACKAGES curl fdisk"
 PACKAGES="$PACKAGES luci-i18n-diskman-zh-cn"
 PACKAGES="$PACKAGES luci-i18n-package-manager-zh-cn"
@@ -47,7 +44,6 @@ echo "✅ Run files copied to extra-packages:"
 ls -lah /home/build/immortalwrt/extra-packages/
 # 解压并拷贝ipk到packages目录
 sh shell/prepare-packages.sh
-bash shell/build-maofan.sh ipk arm64 "$BUILD_TMP_DIR"
 ls -lah /home/build/immortalwrt/packages/
 # 添加架构优先级信息
 sed -i '1i\

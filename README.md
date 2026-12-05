@@ -9,7 +9,6 @@
 
 - **自动构建与发布**：通过 GitHub Actions 生成固件并上传至 Releases。
 - **识别网口数量**：单网口采用静态旁路由配置，多网口设置主路由 LAN 管理地址。
-- **MaoFan 主题**：默认启用 MaoFan 主题与家庭网络仪表盘，Argon 主题仍可切回。
 - **按需集成插件**：通过插件清单选择代理、文件管理、流量监控等功能，可选集成 Docker。
 
 ## 支持的设备
@@ -84,21 +83,6 @@
 容量参数不等于压缩固件文件大小，N1 最终磁盘布局由后续打包步骤决定。
 工作流也支持 `repository_dispatch` 触发，无手动输入时采用上述默认值。
 
-## 界面主题
-
-固件默认使用 [MaoFan（猫点饭）](https://github.com/huladabang/luci-theme-maofan) 主题，
-并集成其家庭网络仪表盘，入口为左侧 **主页**。
-主题、仪表盘和后台采集分别由 `luci-theme-maofan`、`luci-app-maofan`、`maofan-data` 三个包提供，
-均可在包管理器中查询和升级。
-
-- 首次启动把 MaoFan 设为默认主题；已手动切换过主题的设备再次升级时保留原有选择。
-- Argon 主题与 Argon 配置保留在固件中，可在 **系统 → 系统 → 语言和界面** 中切回。
-- 仪表盘展示 CPU、内存、存储、温度、WAN 与 IPv6 信息、客户端连接和 NAT 类型；
-  未安装 `nlbwmon` 时使用内核 conntrack 统计单设备流量。
-- 采集进程的运行数据常驻内存盘，每日统计低频落盘；不使用订阅，不上传设备数据。
-- 配置位于 `/etc/config/maofan`，可关闭采集或调整采样间隔。
-- 构建时使用上游固定版本并校验 SHA256；x86 转换为 apk，N1 重新打包为 ipk。
-
 ## x86 在线更新
 
 x86 固件内置 **GitHub 固件更新**，入口为 **系统 → GitHub 固件更新**。
@@ -153,7 +137,7 @@ Passwall 默认内置中文界面、Xray、Sing-box、Hysteria 及 Geo 数据。
 .github/workflows/    GitHub Actions 构建与发布
 x86-64/              x86 配置与构建脚本
 phicomm-n1/          N1 配置与构建脚本
-shell/               公共构建函数、插件清单、第三方包整理、主题包转换
+shell/               公共构建函数、插件清单、第三方包整理
 packages/            本仓库维护的内置插件源码（x86 在线更新）
 files/               固件文件覆盖层与首次启动配置
 tests/               本地离线回归测试（已被 Git 忽略）

@@ -28,10 +28,6 @@ else
   ls -lah /home/build/immortalwrt/packages/
 fi
 
-# 使用 ImageBuilder 自带 apk-tools，把上游 ipk 转成原生 apk。
-# 必须放在第三方包整理之后，避免 prepare-packages 清理刚生成的包。
-bash shell/build-maofan.sh apk amd64 "$BUILD_TMP_DIR"
-
 if echo "$CUSTOM_PACKAGES" | grep -q 'luci-app-online-upgrade'; then
     source shell/build-online-upgrade.sh
 fi
@@ -43,9 +39,6 @@ echo "$(date '+%Y-%m-%d %H:%M:%S') - 开始构建固件..."
 # ============= imm仓库内的插件==============
 # 定义所需安装的包列表 下列插件你都可以自行删减
 PACKAGES=""
-PACKAGES="$PACKAGES luci-theme-maofan"
-PACKAGES="$PACKAGES luci-app-maofan"
-PACKAGES="$PACKAGES maofan-data"
 PACKAGES="$PACKAGES qemu-ga"
 PACKAGES="$PACKAGES curl"
 PACKAGES="$PACKAGES luci-i18n-diskman-zh-cn"

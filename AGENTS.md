@@ -20,13 +20,11 @@ shell/build-common.sh               公共参数校验、错误处理、下载�
 shell/*custom-packages.sh            各目标插件清单
 shell/*prepare-packages.sh           解包第三方 .run 并收集 apk/ipk
 shell/build-online-upgrade.sh        使用 ImageBuilder 的 apk-tools 打包在线更新插件
-shell/build-maofan.sh               下载并转换 MaoFan 主题三件套为目标包格式
 shell/firmware-update.py             生成构建标识、更新清单与 SHA256
 shell/prepare-n1-files.sh            暂存 N1 覆盖层并设置晶晨宝盒更新仓库
 shell/prepare-n1-release.py          校验 N1 发布镜像名称、内核分支和压缩数据
 packages/luci-app-online-upgrade/    x86 在线更新插件源码
 files/                              两目标共享的固件文件覆盖层
-files/etc/uci-defaults/98-maofan.sh   首次启动将 MaoFan 设为默认主题
 files/etc/uci-defaults/99-custom.sh   首次启动网络与服务默认值
 files/etc/banner                    共享的静态终端欢迎信息
 README.md                           面向使用者的构建与旁路由说明
@@ -134,25 +132,6 @@ extra-packages 根目录、一级子目录的散包。解包和复制失败必�
 发布要求前序步骤成功且目标固件存在、非空。N1 额外检查 `PACKAGED_STATUS=success`
 和文件整理步骤的 ready 输出。上传保持 `fail_on_unmatched_files: true`，防止无附件发布。
 
-## MaoFan 主题
-
-两个目标都集成 `luci-theme-maofan`、`luci-app-maofan`、`maofan-data` 三个包，
-`admin/dashboard` 菜单（标题为"主页"）由 `luci-app-maofan` 提供。
-`shell/build-maofan.sh` 从上游 Release 下载 ipk 与 `maofan-stun-<arch>`，逐项校验 SHA256 后重建包。
-
-- 版本固定在脚本顶部的 `maofan_version` 与 `maofan_tag`，升级时两者同步更新。
-- x86 用自带 `apk mkpkg` 转成 apk；N1 解包后用 `scripts/ipkg-build` 复用原 `CONTROL` 重打 ipk。
-- 依赖映射为 `luci-base`、`ucode`、`ucode-mod-fs`、`ucode-mod-ubus`、`ucode-mod-uci`、`rpcd`，
-  已核对 25.12.2 的 x86_64 与 24.10.6 的 aarch64_generic 索引。
-- STUN 二进制按目标架构写入 `maofan-data` 的 `/usr/libexec/maofan-stun`；
-  不要在共享 `files/` 覆盖层放架构相关二进制。
-- 打包必须位于第三方包整理之后，因为 `prepare-packages` 会清空容器内的 `packages/` 目录。
-- 镜像构建阶段包的 `postinst` 会因 `IPKG_INSTROOT` 被跳过，默认主题与采集器开机链接
-  统一由 `files/etc/uci-defaults/98-maofan.sh` 处理。
-- 首次启动仅在当前主题仍为空或 Argon 时切换，并写入 `/etc/maofan-theme-initialized`，
-  之后不再覆盖用户在 LuCI 中的选择；不要删除该标记，否则升级后会强制改主题。
-- 上游只提供 ipk，不把其源码复制进本仓库，也不在构建中执行上游 `install.sh`。
-
 ## x86 在线更新
 
 仅 x86 集成 `luci-app-online-upgrade`，目前支持 EFI 启动与 squashfs 镜像。
@@ -233,7 +212,6 @@ extra-packages 根目录、一级子目录的散包。解包和复制失败必�
 - `git diff --check` 检查空白错误，并审阅实际 diff。
 - shell 改动运行 `bash -n`；以 `/bin/sh` 执行的脚本另运行 `sh -n`。
 - workflow 改动检查 YAML、内嵌 shell 语法、参数传递和成功/失败条件。
-- 主题打包改动检查 SHA256 校验失败、解包失败、目标包缺失或为空时的中止路径。
 - 公共构建逻辑覆盖两个目标；必要时模拟下载失败、空文件、解包/复制失败及 make 失败。
 - 网络改动检查单网口和多网口分支；本地模拟不能描述为实机验证。
 - Windows 可使用 Git for Windows 自带 Bash。执行检查使用与 CI 一致的 LF 副本，
